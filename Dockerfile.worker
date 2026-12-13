@@ -1,0 +1,33 @@
+FROM node:22-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    VIRTUAL_ENV=/opt/vayron-venv \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+    PATH="/opt/vayron-venv/bin:/usr/local/bin:${PATH}"
+
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    git ca-certificates curl unzip xz-utils \
+    python3 python3-venv python3-pip \
+    ffmpeg libsndfile1 fontconfig \
+    fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-freefont-ttf \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh || true
+
+RUN python3 -m venv /opt/vayron-venv \
+    && /opt/vayron-venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/vayron-venv/bin/pip install --no-cache-dir --pre "yt-dlp[default]" \
+    && /opt/vayron-venv/bin/pip install --no-cache-dir \
+       yt-dlp-ejs edge-tts matplotlib librosa soundfile opencv-python-headless \
+       numpy scipy pillow mediapipe rembg onnxruntime browser-use playwright \
+       ddgs pandas beautifulsoup4 requests lxml pypdf \
+    && /opt/vayron-venv/bin/playwright install chromium \
+    && /opt/vayron-venv/bin/playwright install-deps chromium \
+    && curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-x86_64" -o /opt/vayron-venv/bin/bgutil-pot \
+    && chmod +x /opt/vayron-venv/bin/bgutil-pot \
+    && curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-ytdlp-pot-provider-rs.zip" -o /tmp/bgutil-plugin.zip \
+    && PY_SITE=$(/opt/vayron-venv/bin/python -c "import site; print(site.getsitepackages()[0])") \
+    && /opt/vayron-venv/bin/python -c "import zipfile; zipfile.ZipFile('/tmp/bgutil-plugin.zip').extractall('${PY_SITE}')" \
+    && rm -f /tmp/bgutil-plugin.zip \
+    && rm -rf /var/lib/apt/lists/*
