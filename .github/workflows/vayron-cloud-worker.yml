@@ -14,11 +14,14 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   run-heavy-task:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/vayron-worker:latest
+    timeout-minutes: 100
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,32 +30,12 @@ jobs:
           token: ${{ secrets.VAYRON_GITHUB_TOKEN || github.token }}
           fetch-depth: 1
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Cache Node modules
         id: nm-cache
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: vayron-nm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Cache Python venv, Playwright & Deno
-        id: env-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            .venv
-            ~/.cache/ms-playwright
-            ~/.deno
-          key: vayron-env-${{ runner.os }}-v8-${{ hashFiles('.github/workflows/vayron-cloud-worker.yml') }}
+          key: vayron-nm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
 
       - name: Install Node dependencies (cache miss only)
         if: steps.nm-cache.outputs.cache-hit != 'true'
@@ -62,44 +45,14 @@ jobs:
         if: steps.nm-cache.outputs.cache-hit == 'true'
         run: node scripts/patch-baileys.mjs
 
-      - name: Configure Python venv & Deno PATH
-        run: |
-          echo "$GITHUB_WORKSPACE/.venv/bin" >> $GITHUB_PATH
-          echo "$HOME/.deno/bin" >> $GITHUB_PATH
-          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> $GITHUB_ENV
-
-      - name: Install lightweight OS runtime libraries
-        run: |
-          MISSING=""
-          command -v ffmpeg >/dev/null 2>&1 || MISSING="$MISSING ffmpeg"
-          for pkg in libsndfile1 fontconfig fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-freefont-ttf libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64; do
-            dpkg -s "$pkg" >/dev/null 2>&1 || MISSING="$MISSING $pkg"
-          done
-          if [ -n "$MISSING" ]; then
-            sudo apt-get update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $MISSING || true
-            fc-cache -f || true
-          fi
-
-      - name: Build Python/Browser/Media stack (cache miss only)
-        if: steps.env-cache.outputs.cache-hit != 'true'
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -q --upgrade pip
-          .venv/bin/pip install -q --pre "yt-dlp[default]"
-          .venv/bin/pip install -q yt-dlp-ejs edge-tts matplotlib librosa soundfile opencv-python-headless numpy scipy pillow mediapipe rembg onnxruntime browser-use playwright ddgs pandas beautifulsoup4 requests lxml pypdf
-          curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-x86_64" -o .venv/bin/bgutil-pot && chmod +x .venv/bin/bgutil-pot
-          curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-ytdlp-pot-provider-rs.zip" -o /tmp/bgutil-plugin.zip
-          .venv/bin/python -c "import zipfile; zipfile.ZipFile('/tmp/bgutil-plugin.zip').extractall('.venv/lib/python3.12/site-packages')" && rm -f /tmp/bgutil-plugin.zip
-          if [ ! -x "$HOME/.deno/bin/deno" ]; then curl -fsSL https://deno.land/install.sh | sh || true; fi
-          .venv/bin/playwright install chromium || true
-
       - name: Execute Vayron Cloud Job
         env:
           JOB_ID: ${{ inputs.job_id }}
           RENDER_URL: ${{ inputs.render_url }}
           DATA_DIR: /tmp/vayron-cloud-data
           YTDLP_POT_URL: http://127.0.0.1:4416
+          VAYRON_CLOUD_WARM_IDLE_MS: "480000"
+          VAYRON_CLOUD_MAX_LIFETIME_MS: "4800000"
           BOT_NAME: ${{ secrets.BOT_NAME }}
           BOT_PHONE_NUMBER: ${{ secrets.BOT_PHONE_NUMBER }}
           OWNER_PHONE_NUMBERS: ${{ secrets.OWNER_PHONE_NUMBERS }}
@@ -145,7 +98,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: vayron-job-${{ inputs.job_id }}
+          name: vayron-sync-${{ inputs.job_id }}
           path: /tmp/vayron-cloud-data/upload_stage/*
-          retention-days: 14
           if-no-files-found: ignore
+          retention-days: 3
