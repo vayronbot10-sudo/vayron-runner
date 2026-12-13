@@ -20,7 +20,7 @@ RUN python3 -m venv /opt/vayron-venv \
     && /opt/vayron-venv/bin/pip install --no-cache-dir --pre "yt-dlp[default]" \
     && /opt/vayron-venv/bin/pip install --no-cache-dir \
        yt-dlp-ejs edge-tts matplotlib librosa soundfile opencv-python-headless \
-       numpy scipy pillow mediapipe rembg onnxruntime browser-use playwright \
+       numpy scipy pillow browser-use playwright \
        ddgs pandas beautifulsoup4 requests lxml pypdf \
     && /opt/vayron-venv/bin/playwright install chromium \
     && /opt/vayron-venv/bin/playwright install-deps chromium \
