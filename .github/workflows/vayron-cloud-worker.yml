@@ -1,0 +1,151 @@
+name: Vayron Cloud Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Vayron Cloud Job ID
+        required: true
+        type: string
+      render_url:
+        description: Render Control Server Base URL
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run-heavy-task:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.VAYRON_GITHUB_REPO || github.repository }}
+          token: ${{ secrets.VAYRON_GITHUB_TOKEN || github.token }}
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Node modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: vayron-nm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Python venv, Playwright & Deno
+        id: env-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .venv
+            ~/.cache/ms-playwright
+            ~/.deno
+          key: vayron-env-${{ runner.os }}-v8-${{ hashFiles('.github/workflows/vayron-cloud-worker.yml') }}
+
+      - name: Install Node dependencies (cache miss only)
+        if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Baileys patch
+        if: steps.nm-cache.outputs.cache-hit == 'true'
+        run: node scripts/patch-baileys.mjs
+
+      - name: Configure Python venv & Deno PATH
+        run: |
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> $GITHUB_PATH
+          echo "$HOME/.deno/bin" >> $GITHUB_PATH
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> $GITHUB_ENV
+
+      - name: Install lightweight OS runtime libraries
+        run: |
+          MISSING=""
+          command -v ffmpeg >/dev/null 2>&1 || MISSING="$MISSING ffmpeg"
+          for pkg in libsndfile1 fontconfig fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-freefont-ttf libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64; do
+            dpkg -s "$pkg" >/dev/null 2>&1 || MISSING="$MISSING $pkg"
+          done
+          if [ -n "$MISSING" ]; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $MISSING || true
+            fc-cache -f || true
+          fi
+
+      - name: Build Python/Browser/Media stack (cache miss only)
+        if: steps.env-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q --pre "yt-dlp[default]"
+          .venv/bin/pip install -q yt-dlp-ejs edge-tts matplotlib librosa soundfile opencv-python-headless numpy scipy pillow mediapipe rembg onnxruntime browser-use playwright ddgs pandas beautifulsoup4 requests lxml pypdf
+          curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-x86_64" -o .venv/bin/bgutil-pot && chmod +x .venv/bin/bgutil-pot
+          curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-ytdlp-pot-provider-rs.zip" -o /tmp/bgutil-plugin.zip
+          .venv/bin/python -c "import zipfile; zipfile.ZipFile('/tmp/bgutil-plugin.zip').extractall('.venv/lib/python3.12/site-packages')" && rm -f /tmp/bgutil-plugin.zip
+          if [ ! -x "$HOME/.deno/bin/deno" ]; then curl -fsSL https://deno.land/install.sh | sh || true; fi
+          .venv/bin/playwright install chromium || true
+
+      - name: Execute Vayron Cloud Job
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          RENDER_URL: ${{ inputs.render_url }}
+          DATA_DIR: /tmp/vayron-cloud-data
+          YTDLP_POT_URL: http://127.0.0.1:4416
+          BOT_NAME: ${{ secrets.BOT_NAME }}
+          BOT_PHONE_NUMBER: ${{ secrets.BOT_PHONE_NUMBER }}
+          OWNER_PHONE_NUMBERS: ${{ secrets.OWNER_PHONE_NUMBERS }}
+          BRIDGE_SECRET: ${{ secrets.BRIDGE_SECRET }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODELS: ${{ secrets.GEMINI_MODELS }}
+          GEMINI_THINK_MODELS: ${{ secrets.GEMINI_THINK_MODELS }}
+          GEMINI_IMAGE_MODELS: ${{ secrets.GEMINI_IMAGE_MODELS }}
+          GEMINI_EMBED_MODEL: ${{ secrets.GEMINI_EMBED_MODEL }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_MODELS: ${{ secrets.GROQ_MODELS }}
+          GROQ_STT_MODELS: ${{ secrets.GROQ_STT_MODELS }}
+          OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
+          FIRECRAWL_API_KEYS: ${{ secrets.FIRECRAWL_API_KEYS }}
+          TAVILY_API_KEYS: ${{ secrets.TAVILY_API_KEYS }}
+          SERPER_API_KEYS: ${{ secrets.SERPER_API_KEYS }}
+          STEEL_API_KEY: ${{ secrets.STEEL_API_KEY }}
+          BROWSERBASE_API_KEY: ${{ secrets.BROWSERBASE_API_KEY }}
+          BROWSERBASE_PROJECT_ID: ${{ secrets.BROWSERBASE_PROJECT_ID }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
+          BOT_GMAIL_USER: ${{ secrets.BOT_GMAIL_USER }}
+          BOT_GMAIL_APP_PASSWORD: ${{ secrets.BOT_GMAIL_APP_PASSWORD }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          RUBE_MCP_URL: ${{ secrets.RUBE_MCP_URL }}
+          COMPOSIO_MCP_URL: ${{ secrets.COMPOSIO_MCP_URL }}
+          COMPOSIO_API_KEY: ${{ secrets.COMPOSIO_API_KEY }}
+          ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+          ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CLOUD_DB_URL: ${{ secrets.CLOUD_DB_URL }}
+          CLOUD_DB_AUTH_TOKEN: ${{ secrets.CLOUD_DB_AUTH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.VAYRON_GITHUB_TOKEN || github.token }}
+          GITHUB_CLOUD_REPO: ${{ secrets.VAYRON_GITHUB_REPO || github.repository }}
+          YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
+        run: |
+          mkdir -p /tmp/vayron-cloud-data
+          npx tsx src/cloudWorker/runner.ts >/tmp/vayron-runner.log 2>&1 || { tail -n 15 /tmp/vayron-runner.log | sed -E 's/(https?:\/\/\S+|ghp_[A-Za-z0-9]+|sk-[A-Za-z0-9]+)//g'; exit 1; }
+
+      - name: Upload PC-sync artifact when requested
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vayron-job-${{ inputs.job_id }}
+          path: /tmp/vayron-cloud-data/upload_stage/*
+          retention-days: 14
+          if-no-files-found: ignore
