@@ -47,6 +47,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Ensure Baileys patch
+        if: steps.pkg-cache.outputs.cache-hit != 'true'
         run: node scripts/patch-baileys.mjs
 
       - name: Execute Vayron Cloud Job
