@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository_owner }}/vayron-worker:latest
-    timeout-minutes: 100
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,19 +30,23 @@ jobs:
           token: ${{ secrets.VAYRON_GITHUB_TOKEN || github.token }}
           fetch-depth: 1
 
-      - name: Cache Node modules
-        id: nm-cache
+      - name: Cache Node & Python packages
+        id: pkg-cache
         uses: actions/cache@v4
         with:
-          path: node_modules
-          key: vayron-nm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+          path: |
+            node_modules
+            /root/.cache/pip
+            ~/.npm
+          key: vayron-deps-${{ runner.os }}-node22-${{ hashFiles('package-lock.json', 'requirements.txt') }}
+          restore-keys: |
+            vayron-deps-${{ runner.os }}-node22-
 
       - name: Install Node dependencies (cache miss only)
-        if: steps.nm-cache.outputs.cache-hit != 'true'
+        if: steps.pkg-cache.outputs.cache-hit != 'true'
         run: npm ci --no-audit --no-fund
 
       - name: Ensure Baileys patch
-        if: steps.nm-cache.outputs.cache-hit == 'true'
         run: node scripts/patch-baileys.mjs
 
       - name: Execute Vayron Cloud Job
@@ -51,8 +55,6 @@ jobs:
           RENDER_URL: ${{ inputs.render_url }}
           DATA_DIR: /tmp/vayron-cloud-data
           YTDLP_POT_URL: http://127.0.0.1:4416
-          VAYRON_CLOUD_WARM_IDLE_MS: "480000"
-          VAYRON_CLOUD_MAX_LIFETIME_MS: "4800000"
           BOT_NAME: ${{ secrets.BOT_NAME }}
           BOT_PHONE_NUMBER: ${{ secrets.BOT_PHONE_NUMBER }}
           OWNER_PHONE_NUMBERS: ${{ secrets.OWNER_PHONE_NUMBERS }}
@@ -92,7 +94,7 @@ jobs:
           YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
         run: |
           mkdir -p /tmp/vayron-cloud-data
-          npx tsx src/cloudWorker/runner.ts >/tmp/vayron-runner.log 2>&1 || { tail -n 15 /tmp/vayron-runner.log | sed -E 's/(https?:\/\/\S+|ghp_[A-Za-z0-9]+|sk-[A-Za-z0-9]+)//g'; exit 1; }
+          npx tsx src/cloudWorker/runner.ts >/tmp/vayron-runner.log 2>&1 || { tail -n 20 /tmp/vayron-runner.log | sed -E 's/(https?:\/\/\S+|ghp_[A-Za-z0-9]+|sk-[A-Za-z0-9]+)//g'; exit 1; }
 
       - name: Upload PC-sync artifact when requested
         if: always()
